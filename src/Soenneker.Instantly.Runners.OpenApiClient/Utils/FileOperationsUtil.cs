@@ -80,10 +80,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
                                              // 3) PTID tokens --------------------------------------------------------
                                              .AddRule(s => Regex.IsMatch(s, "^ptid_[A-Za-z0-9_-]{10,}$"), "ptid_y8ujsCRs9972UH_LfKf3H");
 
-        await normalizer.Normalize(targetFilePath, cancellationToken).NoSync();
-
-        UuidFormatNormalizer uuidFormatNormalizer = new(_fileUtil);
-        await uuidFormatNormalizer.Normalize(targetFilePath, cancellationToken).NoSync();
+        await normalizer.Normalize(targetFilePath, cancellationToken, removeUuidFormats: true).NoSync();
 
         await _openApiFixer.Fix(targetFilePath, fixedFilePath, cancellationToken);
 
@@ -143,9 +140,8 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             {
                 try
                 {
-                    List<string> dirFiles = await _directoryUtil.GetFilesByExtension(dir, "", false, cancellationToken);
-                    List<string> subDirs = await _directoryUtil.GetAllDirectories(dir, cancellationToken);
-                    if (dirFiles.Count == 0 && subDirs.Count == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!System.IO.Directory.EnumerateFileSystemEntries(dir).Any())
                     {
                         await _directoryUtil.Delete(dir, cancellationToken);
                         if (_logger.IsEnabled(LogLevel.Information))

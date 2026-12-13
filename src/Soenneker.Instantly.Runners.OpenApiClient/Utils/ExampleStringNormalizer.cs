@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -43,19 +42,23 @@ public sealed class ExampleStringNormalizer : IExampleStringNormalizer
     /// <param name="jsonPath">The json path.</param>
     /// <param name="ct">The ct.</param>
     /// <returns>A task containing the result of the operation.</returns>
-    public async ValueTask<int> Normalize(string jsonPath, CancellationToken ct = default)
+    public ValueTask<int> Normalize(string jsonPath, CancellationToken ct = default) => Normalize(jsonPath, ct, removeUuidFormats: false);
+
+    internal async ValueTask<int> Normalize(string jsonPath, CancellationToken ct, bool removeUuidFormats)
     {
         string json = await _fileUtil.Read(jsonPath, cancellationToken: ct).NoSync();
         JsonNode root = JsonNode.Parse(json)!;
 
-        int changed = Traverse(root, key: null, parentKey: null, inExample: false);
+        int changed = Traverse(root, key: null, parentKey: null, inExample: false, index: -1);
+        if (removeUuidFormats)
+            changed += UuidFormatNormalizer.RemoveUuidFormats(root);
 
         await _fileUtil.Write(jsonPath, root.ToJsonString(new JsonSerializerOptions {WriteIndented = true}), cancellationToken: ct).NoSync();
 
         return changed;
     }
 
-    private int Traverse(JsonNode? node, string? key, string? parentKey, bool inExample)
+    private int Traverse(JsonNode? node, string? key, string? parentKey, bool inExample, int index)
     {
         // promote context when we hit an example marker
         bool hereIsExample = key is not null && (
@@ -76,14 +79,14 @@ public sealed class ExampleStringNormalizer : IExampleStringNormalizer
                 for (int i = 0; i < obj.Count; i++)
                 {
                     KeyValuePair<string, JsonNode?> kv = obj.GetAt(i);
-                    hits += Traverse(kv.Value, kv.Key, key, ctx);
+                    hits += Traverse(kv.Value, kv.Key, key, ctx, i);
                 }
                 break;
 
             /* ----- array ------ */
             case JsonArray arr:
                 for (int i = 0; i < arr.Count; i++) // index‑based
-                    hits += Traverse(arr[i], key, parentKey, ctx);
+                    hits += Traverse(arr[i], key, parentKey, ctx, i);
                 break;
 
             /* ----- leaf value in example context ----- */
@@ -91,12 +94,25 @@ public sealed class ExampleStringNormalizer : IExampleStringNormalizer
                 s = s!.Trim();
 
                 /* ➊ comma‑separated list of GUIDs? */
-                if (CommaGuidListRegex.IsMatch(s))
+                if (s.Contains(',') && CommaGuidListRegex.IsMatch(s))
                 {
-                    int cnt = s.Count(c => c == ',') + 1;
-                    string joined = string.Join(",", Enumerable.Repeat(FileOperationsUtil.ExampleGuid, cnt));
+                    int cnt = s.AsSpan().Count(',') + 1;
+                    const string guid = FileOperationsUtil.ExampleGuid;
+                    string joined = string.Create(checked(cnt * (guid.Length + 1) - 1), cnt, static (buffer, count) =>
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            if (i != 0)
+                            {
+                                buffer[0] = ',';
+                                buffer = buffer[1..];
+                            }
+                            guid.CopyTo(buffer);
+                            buffer = buffer[guid.Length..];
+                        }
+                    });
 
-                    ReplaceValue(val, JsonValue.Create(joined)!);
+                    ReplaceValue(val, index, JsonValue.Create(joined)!);
                     hits += cnt;
                     break;                          // done with this value
                 }
@@ -106,7 +122,7 @@ public sealed class ExampleStringNormalizer : IExampleStringNormalizer
                 {
                     if (match(s))
                     {
-                        ReplaceValue(val, JsonValue.Create(repl)!);
+                        ReplaceValue(val, index, JsonValue.Create(repl)!);
                         hits++;
                         break;
                     }
@@ -116,22 +132,12 @@ public sealed class ExampleStringNormalizer : IExampleStringNormalizer
 
         return hits;
     }
-    private static void ReplaceValue(JsonNode node, JsonNode replacement)
+
+    private static void ReplaceValue(JsonNode node, int index, JsonNode replacement)
     {
         if (node.Parent is JsonArray array)
-        {
-            array[array.IndexOf(node)] = replacement;
-        }
+            array[index] = replacement;
         else if (node.Parent is JsonObject obj)
-        {
-            foreach (var property in obj)
-            {
-                if (!ReferenceEquals(property.Value, node))
-                    continue;
-                obj[property.Key] = replacement;
-                break;
-            }
-        }
+            obj.SetAt(index, replacement);
     }
-
 }
