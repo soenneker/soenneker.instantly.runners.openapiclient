@@ -1,4 +1,9 @@
+using System.IO;
+using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Soenneker.Utils.File.Abstract;
+using Soenneker.Utils.File.Registrars;
 using System.Threading.Tasks;
 using Soenneker.Instantly.Runners.OpenApiClient.Utils;
 using System.Threading;
@@ -7,6 +12,31 @@ namespace Soenneker.Instantly.Runners.OpenApiClient.Tests;
 
 public sealed class UuidFormatNormalizerTests
 {
+    [Test]
+    public async ValueTask Normalize_preserves_non_ascii_examples_across_encodings(CancellationToken cancellationToken)
+    {
+        await using ServiceProvider services = new ServiceCollection().AddLogging().AddFileUtilAsSingleton().BuildServiceProvider();
+        var normalizer = new UuidFormatNormalizer(services.GetRequiredService<IFileUtil>());
+        string path = Path.GetTempFileName();
+        try
+        {
+            const string json = """{"format":"uuid","example":"café"}""";
+            foreach (Encoding encoding in new Encoding[] { new UTF8Encoding(false), Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode, Encoding.UTF32 })
+            {
+                await File.WriteAllTextAsync(path, json, encoding, cancellationToken);
+                int changed = await normalizer.Normalize(path, cancellationToken);
+                await Assert.That(changed).IsEqualTo(1);
+                JsonNode result = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken))!;
+                await Assert.That(result["format"]).IsNull();
+                await Assert.That(result["example"]!.GetValue<string>()).IsEqualTo("café");
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Test]
     public async ValueTask RemoveUuidFormats_should_remove_uuid_formats_only(CancellationToken cancellationToken)
     {

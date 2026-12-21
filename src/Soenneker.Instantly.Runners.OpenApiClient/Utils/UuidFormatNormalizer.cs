@@ -1,9 +1,7 @@
 using System;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
-using Soenneker.Extensions.Task;
 using Soenneker.Utils.File.Abstract;
 
 namespace Soenneker.Instantly.Runners.OpenApiClient.Utils;
@@ -25,12 +23,11 @@ public sealed class UuidFormatNormalizer
     /// </summary>
     public async ValueTask<int> Normalize(string jsonPath, CancellationToken cancellationToken = default)
     {
-        string json = await _fileUtil.Read(jsonPath, cancellationToken: cancellationToken).NoSync();
-        JsonNode root = JsonNode.Parse(json)!;
+        JsonNode root = await SpecificationJsonContext.Read(_fileUtil, jsonPath, cancellationToken).ConfigureAwait(false);
 
         int changed = RemoveUuidFormats(root);
 
-        await _fileUtil.Write(jsonPath, root.ToJsonString(new JsonSerializerOptions {WriteIndented = true}), cancellationToken: cancellationToken).NoSync();
+        await SpecificationJsonContext.Write(_fileUtil, jsonPath, root, cancellationToken).ConfigureAwait(false);
 
         return changed;
     }

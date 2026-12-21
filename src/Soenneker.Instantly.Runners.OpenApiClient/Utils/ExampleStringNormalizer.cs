@@ -1,11 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Soenneker.Extensions.Task;
 using Soenneker.Utils.File.Abstract;
 using Soenneker.Instantly.Runners.OpenApiClient.Utils.Abstract;
 
@@ -46,14 +44,13 @@ public sealed class ExampleStringNormalizer : IExampleStringNormalizer
 
     internal async ValueTask<int> Normalize(string jsonPath, CancellationToken ct, bool removeUuidFormats)
     {
-        string json = await _fileUtil.Read(jsonPath, cancellationToken: ct).NoSync();
-        JsonNode root = JsonNode.Parse(json)!;
+        JsonNode root = await SpecificationJsonContext.Read(_fileUtil, jsonPath, ct).ConfigureAwait(false);
 
         int changed = Traverse(root, key: null, parentKey: null, inExample: false, index: -1);
         if (removeUuidFormats)
             changed += UuidFormatNormalizer.RemoveUuidFormats(root);
 
-        await _fileUtil.Write(jsonPath, root.ToJsonString(new JsonSerializerOptions {WriteIndented = true}), cancellationToken: ct).NoSync();
+        await SpecificationJsonContext.Write(_fileUtil, jsonPath, root, ct).ConfigureAwait(false);
 
         return changed;
     }
