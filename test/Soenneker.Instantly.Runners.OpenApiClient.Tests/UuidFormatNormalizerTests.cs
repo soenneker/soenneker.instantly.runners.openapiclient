@@ -1,3 +1,5 @@
+using Soenneker.Utils.MemoryStream;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -12,6 +14,8 @@ namespace Soenneker.Instantly.Runners.OpenApiClient.Tests;
 
 public sealed class UuidFormatNormalizerTests
 {
+    private static readonly IFileUtil _files = new Soenneker.Utils.File.FileUtil(NullLogger<Soenneker.Utils.File.FileUtil>.Instance, new MemoryStreamUtil());
+
     [Test]
     public async ValueTask Normalize_preserves_non_ascii_examples_across_encodings(CancellationToken cancellationToken)
     {
@@ -26,14 +30,14 @@ public sealed class UuidFormatNormalizerTests
                 await File.WriteAllTextAsync(path, json, encoding, cancellationToken);
                 int changed = await normalizer.Normalize(path, cancellationToken);
                 await Assert.That(changed).IsEqualTo(1);
-                JsonNode result = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken))!;
+                JsonNode result = JsonNode.Parse(await _files.Read(path, cancellationToken: cancellationToken))!;
                 await Assert.That(result["format"]).IsNull();
                 await Assert.That(result["example"]!.GetValue<string>()).IsEqualTo("café");
             }
         }
         finally
         {
-            File.Delete(path);
+            await _files.Delete(path);
         }
     }
 
